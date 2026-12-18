@@ -1,7 +1,10 @@
 
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
+
 import {
   ShieldCheck,
   LayoutDashboard,
@@ -19,7 +22,6 @@ import {
   Menu,
   TrendingUp,
   Bell,
-  ArrowUpRight,
 } from "lucide-react";
 
 type Election = {
@@ -33,9 +35,18 @@ type Election = {
 };
 
 export default function OrganizerDashboard() {
+  const router = useRouter();
+
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [userEmail, setUserEmail] = useState("");
+  const [loggingOut, setLoggingOut] = useState(false);
+
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // Current date is set after the component mounts.
+  const [currentDate, setCurrentDate] = useState<Date | null>(null);
 
   const [elections, setElections] = useState<Election[]>([
     {
@@ -65,10 +76,76 @@ export default function OrganizerDashboard() {
     end: "",
   });
 
+  // Set the current date after mounting.
+  useEffect(() => {
+    setCurrentDate(new Date());
+  }, []);
+
+  // Check Supabase authentication.
+  useEffect(() => {
+    let mounted = true;
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+
+      if (!session) {
+        setCheckingAuth(true);
+        router.replace("/auth");
+        return;
+      }
+
+      setUserEmail(session.user.email ?? "Organizer");
+      setCheckingAuth(false);
+    });
+
+    async function checkUser() {
+      const {
+        data: { session },
+        error,
+      } = await supabase.auth.getSession();
+
+      if (!mounted) return;
+
+      if (error || !session) {
+        router.replace("/auth");
+        return;
+      }
+
+      setUserEmail(session.user.email ?? "Organizer");
+      setCheckingAuth(false);
+    }
+
+    checkUser();
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, [router]);
+
+  // Logout.
+  async function handleLogout() {
+    setLoggingOut(true);
+
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      alert(error.message);
+      setLoggingOut(false);
+      return;
+    }
+
+    router.replace("/auth");
+    router.refresh();
+  }
+
+  // Create temporary election.
   function createElection(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    if (new Date(form.end) <= new Date(form.start)) {
+    if (new Date(form.end).getTime() <= new Date(form.start).getTime()) {
       alert("Election end date must be after its start date.");
       return;
     }
@@ -104,6 +181,39 @@ export default function OrganizerDashboard() {
     0
   );
 
+  // Calculate statistics only after the current date is available.
+  const activeElections = currentDate
+    ? elections.filter(
+        (election) =>
+          new Date(election.start).getTime() <= currentDate.getTime() &&
+          new Date(election.end).getTime() >= currentDate.getTime()
+      ).length
+    : 0;
+
+  const upcomingElections = currentDate
+    ? elections.filter(
+        (election) =>
+          new Date(election.start).getTime() > currentDate.getTime()
+      ).length
+    : 0;
+
+  // Authentication loading screen.
+  if (checkingAuth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-blue-50">
+        <div className="text-center">
+          <ShieldCheck
+            size={42}
+            className="mx-auto mb-4 text-blue-600"
+          />
+          <p className="font-semibold text-slate-700">
+            Checking organizer authentication...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-[#F4F7FC] text-[#172554] md:flex">
 
@@ -127,6 +237,7 @@ export default function OrganizerDashboard() {
             <div className="rounded-xl bg-blue-600 p-2.5 text-white shadow-lg shadow-blue-100">
               <ShieldCheck size={26} />
             </div>
+
             <div>
               <h1 className="text-xl font-extrabold">VoteSure</h1>
               <p className="text-xs text-slate-500">Organizer Portal</p>
@@ -192,21 +303,26 @@ export default function OrganizerDashboard() {
         <div className="mt-auto border-t border-slate-100 pt-6">
           <div className="mb-5 flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-700">
-              AD
+              {userEmail.charAt(0).toUpperCase()}
             </div>
-            <div>
-              <p className="text-sm font-bold">Administrator</p>
-              <p className="text-xs text-slate-500">Organizer Account</p>
+
+            <div className="min-w-0">
+              <p className="text-sm font-bold">Organizer</p>
+              <p className="max-w-[170px] truncate text-xs text-slate-500">
+                {userEmail}
+              </p>
             </div>
           </div>
 
-          <a
-            href="/"
-            className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-500 transition hover:bg-slate-50 hover:text-red-600"
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={loggingOut}
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-500 transition hover:bg-slate-50 hover:text-red-600 disabled:opacity-50"
           >
             <LogOut size={18} />
-            Back to Website
-          </a>
+            {loggingOut ? "Signing out..." : "Logout"}
+          </button>
         </div>
       </aside>
 
@@ -232,18 +348,28 @@ export default function OrganizerDashboard() {
           </div>
 
           <div className="flex items-center gap-3">
-            <button
-              aria-label="Notifications"
-              className="relative rounded-xl border border-slate-200 p-2.5 text-slate-500 hover:bg-slate-50"
-            >
-              <Bell size={19} />
-              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-red-500" />
-            </button>
+  <button
+    aria-label="Notifications"
+    className="relative rounded-xl border border-slate-200 p-2.5 text-slate-500 hover:bg-slate-50"
+  >
+    <Bell size={19} />
+    <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-red-500" />
+  </button>
 
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-700">
-              AD
-            </div>
-          </div>
+  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-700">
+    {userEmail.charAt(0).toUpperCase()}
+  </div>
+
+  <button
+  type="button"
+  onClick={handleLogout}
+  disabled={loggingOut}
+  className="flex items-center gap-2 rounded-xl bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-600 transition hover:bg-red-100 disabled:opacity-50"
+>
+  <LogOut size={17} />
+  Logout
+</button>
+</div>
         </header>
 
         {/* Dashboard Body */}
@@ -253,7 +379,7 @@ export default function OrganizerDashboard() {
           <div className="mb-8 flex flex-wrap items-center justify-between gap-5">
             <div>
               <h2 className="text-2xl font-extrabold tracking-tight md:text-3xl">
-                Welcome back, Administrator!
+                Welcome back, Organizer!
               </h2>
               <p className="mt-2 text-sm text-slate-500">
                 Here is what's happening with your elections.
@@ -270,8 +396,10 @@ export default function OrganizerDashboard() {
           </div>
 
           {/* Statistics */}
-          <div id="statistics" className="mb-9 grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
-
+          <div
+            id="statistics"
+            className="mb-9 grid gap-5 sm:grid-cols-2 xl:grid-cols-4"
+          >
             {[
               {
                 label: "Total Elections",
@@ -282,14 +410,14 @@ export default function OrganizerDashboard() {
               },
               {
                 label: "Active Elections",
-                value: "0",
+                value: activeElections.toString(),
                 icon: CheckCircle2,
                 color: "bg-green-50 text-green-600",
                 detail: "Currently in progress",
               },
               {
                 label: "Upcoming Elections",
-                value: elections.filter((e) => e.status === "Upcoming").length.toString(),
+                value: upcomingElections.toString(),
                 icon: CalendarDays,
                 color: "bg-purple-50 text-purple-600",
                 detail: "Scheduled elections",
@@ -313,6 +441,7 @@ export default function OrganizerDashboard() {
                     <span className="text-sm font-medium text-slate-500">
                       {stat.label}
                     </span>
+
                     <div className={`rounded-xl p-3 ${stat.color}`}>
                       <Icon size={22} />
                     </div>
@@ -331,8 +460,10 @@ export default function OrganizerDashboard() {
           </div>
 
           {/* Election Section */}
-          <div id="elections" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-
+          <div
+            id="elections"
+            className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+          >
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 p-6">
               <div>
                 <h3 className="text-xl font-bold">All Elections</h3>
@@ -428,12 +559,12 @@ export default function OrganizerDashboard() {
 
           {/* Bottom Information */}
           <div className="mt-8 grid gap-5 md:grid-cols-2">
-
             <div className="rounded-2xl border border-blue-100 bg-blue-50 p-6">
               <div className="flex items-center gap-3">
                 <div className="rounded-xl bg-blue-100 p-3 text-blue-600">
                   <ShieldCheck size={24} />
                 </div>
+
                 <div>
                   <h3 className="font-bold">Election Security</h3>
                   <p className="text-xs text-slate-500">
@@ -454,6 +585,7 @@ export default function OrganizerDashboard() {
                 <div className="rounded-xl bg-green-50 p-3 text-green-600">
                   <TrendingUp size={24} />
                 </div>
+
                 <div>
                   <h3 className="font-bold">Election Management</h3>
                   <p className="text-xs text-slate-500">
@@ -478,9 +610,7 @@ export default function OrganizerDashboard() {
       {/* Create Election Modal */}
       {showForm && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-slate-900/40 p-4 backdrop-blur-sm">
-
           <div className="my-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-7 shadow-2xl">
-
             <div className="mb-7 flex items-center justify-between">
               <div>
                 <h3 className="text-2xl font-extrabold text-[#172554]">
@@ -500,11 +630,11 @@ export default function OrganizerDashboard() {
             </div>
 
             <form onSubmit={createElection} className="space-y-5">
-
               <div>
                 <label className="mb-2 block text-sm font-semibold text-slate-700">
                   Election Name
                 </label>
+
                 <input
                   required
                   value={form.name}
@@ -520,6 +650,7 @@ export default function OrganizerDashboard() {
                 <label className="mb-2 block text-sm font-semibold text-slate-700">
                   Description
                 </label>
+
                 <textarea
                   required
                   value={form.description}
@@ -536,6 +667,7 @@ export default function OrganizerDashboard() {
                 <label className="mb-2 block text-sm font-semibold text-slate-700">
                   Election Start
                 </label>
+
                 <input
                   type="datetime-local"
                   required
@@ -551,6 +683,7 @@ export default function OrganizerDashboard() {
                 <label className="mb-2 block text-sm font-semibold text-slate-700">
                   Election End
                 </label>
+
                 <input
                   type="datetime-local"
                   required
