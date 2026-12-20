@@ -1,4 +1,9 @@
 
+"use client";
+
+import { useEffect, useState } from "react";
+import { supabase } from "@/lib/supabase";
+
 import {
   ShieldCheck,
   Vote,
@@ -35,7 +40,54 @@ const features = [
   },
 ];
 
+type ElectionStats = {
+  eligible_voters: number;
+  votes_cast: number;
+  voter_turnout: number;
+};
+
 export default function Home() {
+  const [stats, setStats] = useState<ElectionStats>({
+    eligible_voters: 0,
+    votes_cast: 0,
+    voter_turnout: 0,
+  });
+
+  const [statsLoading, setStatsLoading] = useState(true);
+  const [statsError, setStatsError] = useState("");
+
+  useEffect(() => {
+    async function loadStatistics() {
+      const { data, error } = await supabase.rpc(
+        "get_public_election_stats"
+      );
+
+      if (error) {
+        console.error("Statistics loading error:", error.message);
+        setStatsError("Statistics currently unavailable.");
+        setStatsLoading(false);
+        return;
+      }
+
+      const result = Array.isArray(data) ? data[0] : data;
+
+      if (result) {
+        setStats({
+          eligible_voters: Number(result.eligible_voters) || 0,
+          votes_cast: Number(result.votes_cast) || 0,
+          voter_turnout: Number(result.voter_turnout) || 0,
+        });
+      }
+
+      setStatsLoading(false);
+    }
+
+    loadStatistics();
+  }, []);
+
+  const formatNumber = (value: number) =>
+    new Intl.NumberFormat("en-US").format(value);
+
   return (
     <main className="min-h-screen overflow-hidden bg-[#F7F9FE] text-slate-900">
 
@@ -68,7 +120,7 @@ export default function Home() {
           </div>
 
           <a
-            href="/voter"
+            href="/auth"
             className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-200 transition hover:-translate-y-0.5 hover:bg-blue-700"
           >
             Get Started
@@ -79,11 +131,8 @@ export default function Home() {
       </nav>
 
       {/* Hero Section */}
-      <section
-        id="home"
-        className="relative px-6 py-20 md:py-28"
-      >
-        {/* Background Decorations */}
+      <section id="home" className="relative px-6 py-20 md:py-28">
+
         <div className="pointer-events-none absolute -right-40 -top-20 h-[500px] w-[500px] rounded-full bg-blue-200/30 blur-[100px]" />
         <div className="pointer-events-none absolute -bottom-40 left-0 h-[400px] w-[400px] rounded-full bg-purple-200/20 blur-[100px]" />
 
@@ -115,11 +164,10 @@ export default function Home() {
               and verify your participation with VoteSure.
             </p>
 
-            {/* Buttons */}
             <div className="mt-9 flex flex-wrap gap-4">
 
               <a
-                href="/voter"
+                href="/auth"
                 className="group flex items-center gap-3 rounded-xl bg-blue-600 px-7 py-4 font-bold text-white shadow-xl shadow-blue-200 transition hover:-translate-y-1 hover:bg-blue-700"
               >
                 Start Voting
@@ -130,7 +178,7 @@ export default function Home() {
               </a>
 
               <a
-                href="/organizer"
+                href="/auth"
                 className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-7 py-4 font-bold text-slate-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50"
               >
                 Organizer Portal
@@ -162,7 +210,6 @@ export default function Home() {
           {/* Dashboard Preview */}
           <div className="relative">
 
-            {/* Decorative Background */}
             <div className="absolute -inset-5 rounded-[35px] bg-gradient-to-br from-blue-200/60 to-purple-100/60 blur-2xl" />
 
             <div className="relative rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl shadow-blue-900/10 md:p-8">
@@ -173,15 +220,15 @@ export default function Home() {
                 <div>
                   <div className="flex items-center gap-2 text-sm font-medium text-slate-500">
                     <span className="h-2 w-2 rounded-full bg-green-500" />
-                    Election Preview
+                    Live Platform Statistics
                   </div>
 
                   <h3 className="mt-2 text-xl font-extrabold text-[#172554] md:text-2xl">
-                    Campus Election
+                    VoteSure Overview
                   </h3>
 
                   <p className="mt-1 text-sm text-slate-500">
-                    Election management overview
+                    Real statistics from all elections
                   </p>
                 </div>
 
@@ -191,7 +238,7 @@ export default function Home() {
 
               </div>
 
-              {/* Statistics */}
+              {/* Dynamic Statistics */}
               <div className="mt-7 grid grid-cols-2 gap-4">
 
                 <div className="rounded-2xl border border-blue-100 bg-blue-50/70 p-5">
@@ -200,7 +247,9 @@ export default function Home() {
                   </div>
 
                   <p className="text-3xl font-extrabold text-[#172554]">
-                    2,450
+                    {statsLoading
+                      ? "..."
+                      : formatNumber(stats.eligible_voters)}
                   </p>
 
                   <p className="mt-2 text-sm font-medium text-slate-500">
@@ -214,7 +263,9 @@ export default function Home() {
                   </div>
 
                   <p className="text-3xl font-extrabold text-[#172554]">
-                    1,820
+                    {statsLoading
+                      ? "..."
+                      : formatNumber(stats.votes_cast)}
                   </p>
 
                   <p className="mt-2 text-sm font-medium text-slate-500">
@@ -224,7 +275,7 @@ export default function Home() {
 
               </div>
 
-              {/* Turnout */}
+              {/* Dynamic Turnout */}
               <div className="mt-5 rounded-2xl border border-slate-100 bg-slate-50 p-5">
 
                 <div className="mb-4 flex items-center justify-between">
@@ -233,16 +284,26 @@ export default function Home() {
                   </span>
 
                   <span className="text-xl font-extrabold text-blue-600">
-                    74.3%
+                    {statsLoading
+                      ? "..."
+                      : `${stats.voter_turnout.toFixed(1)}%`}
                   </span>
                 </div>
 
                 <div className="h-3 overflow-hidden rounded-full bg-slate-200">
-                  <div className="h-full w-[74.3%] rounded-full bg-gradient-to-r from-blue-600 to-indigo-500" />
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-blue-600 to-indigo-500 transition-all duration-700"
+                    style={{
+                      width: `${Math.min(stats.voter_turnout, 100)}%`,
+                    }}
+                  />
                 </div>
 
                 <p className="mt-3 text-xs text-slate-500">
-                  Illustrative demonstration data
+                  {statsError ||
+                    (statsLoading
+                      ? "Loading live statistics..."
+                      : "Calculated from approved voters and submitted votes.")}
                 </p>
 
               </div>
