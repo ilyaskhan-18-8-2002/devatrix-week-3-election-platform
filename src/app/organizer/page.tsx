@@ -1,6 +1,7 @@
 
 "use client";
 
+import EligibleVoters from "@/components/EligibleVoters";
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
@@ -8,7 +9,7 @@ import {
   ShieldCheck, LayoutDashboard, Vote, Users, Settings, Plus,
   Search, CalendarDays, Clock, LogOut, X, CheckCircle2,
   Menu, TrendingUp, Bell, Pencil, Trash2, UserPlus,
-  FileText, ArrowLeft, Save
+  FileText, ArrowLeft, Save, Lock, Unlock
 } from "lucide-react";
 
 type Election = {
@@ -19,6 +20,7 @@ type Election = {
   end: string;
   status: "Upcoming" | "Closed";
   voters: number;
+  sealed_results: boolean;
 };
 
 type Position = {
@@ -52,6 +54,7 @@ export default function OrganizerDashboard() {
   const [currentDate, setCurrentDate] = useState<Date | null>(null);
 
   const [elections, setElections] = useState<Election[]>([]);
+  const [updatingResults, setUpdatingResults] = useState<string | null>(null);
 
   // Position and candidate management
   const [selectedElection, setSelectedElection] = useState<Election | null>(null);
@@ -113,6 +116,7 @@ export default function OrganizerDashboard() {
       end: row.end_at,
       status: row.status === "closed" ? "Closed" : "Upcoming",
       voters: 0,
+      sealed_results: row.sealed_results ?? false,
     })));
 
     setLoadingElections(false);
@@ -157,6 +161,7 @@ export default function OrganizerDashboard() {
     };
   }, [router]);
 
+  // Logout
   async function handleLogout() {
     setLoggingOut(true);
 
@@ -170,6 +175,67 @@ export default function OrganizerDashboard() {
 
     router.replace("/auth");
     router.refresh();
+  }
+
+  // Seal or release election results
+  async function toggleResults(election: Election) {
+    const newSealedStatus = !election.sealed_results;
+
+    const action = newSealedStatus ? "seal" : "release";
+
+    const confirmed = confirm(
+      `Are you sure you want to ${action} results for "${election.name}"?`
+    );
+
+    if (!confirmed) return;
+
+    setUpdatingResults(election.id);
+
+    const {
+      data: { user },
+      error: userError,
+    } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      alert("Please log in again.");
+      setUpdatingResults(null);
+      return;
+    }
+
+    const { error } = await supabase
+      .from("elections")
+      .update({ sealed_results: newSealedStatus })
+      .eq("id", election.id)
+      .eq("created_by", user.id);
+
+    if (error) {
+      console.error("Results status update error:", error.message);
+      alert("Could not update results status: " + error.message);
+      setUpdatingResults(null);
+      return;
+    }
+
+    setElections((previous) =>
+      previous.map((item) =>
+        item.id === election.id
+          ? { ...item, sealed_results: newSealedStatus }
+          : item
+      )
+    );
+
+    setSelectedElection((previous) =>
+      previous?.id === election.id
+        ? { ...previous, sealed_results: newSealedStatus }
+        : previous
+    );
+
+    alert(
+      newSealedStatus
+        ? "Election results sealed successfully!"
+        : "Election results released successfully!"
+    );
+
+    setUpdatingResults(null);
   }
 
   // Create election
@@ -218,6 +284,7 @@ export default function OrganizerDashboard() {
       end: data.end_at,
       status: data.status === "closed" ? "Closed" : "Upcoming",
       voters: 0,
+      sealed_results: data.sealed_results ?? false,
     }, ...previous]);
 
     setForm({ name: "", description: "", start: "", end: "" });
@@ -538,16 +605,41 @@ export default function OrganizerDashboard() {
         </p>
 
         <nav className="space-y-2">
-          <a href="/organizer" className="flex items-center gap-3 rounded-xl bg-blue-50 px-4 py-3.5 text-sm font-semibold text-blue-700">
+          <a
+            href="/organizer"
+            className="flex items-center gap-3 rounded-xl bg-blue-50 px-4 py-3.5 text-sm font-semibold text-blue-700"
+          >
             <LayoutDashboard size={20} /> Dashboard
           </a>
-          <a href="#elections" onClick={() => setSidebarOpen(false)} className="flex items-center gap-3 rounded-xl px-4 py-3.5 text-sm text-slate-600 hover:bg-slate-50">
+
+          <a
+            href="#elections"
+            onClick={() => setSidebarOpen(false)}
+            className="flex items-center gap-3 rounded-xl px-4 py-3.5 text-sm text-slate-600 hover:bg-slate-50"
+          >
             <Vote size={20} /> Elections
           </a>
-          <a href="#statistics" onClick={() => setSidebarOpen(false)} className="flex items-center gap-3 rounded-xl px-4 py-3.5 text-sm text-slate-600 hover:bg-slate-50">
+
+          <a
+            href="/organizer/results"
+            onClick={() => setSidebarOpen(false)}
+            className="flex items-center gap-3 rounded-xl px-4 py-3.5 text-sm text-slate-600 hover:bg-slate-50"
+          >
+            <TrendingUp size={20} /> Election Results
+          </a>
+
+          <a
+            href="#statistics"
+            onClick={() => setSidebarOpen(false)}
+            className="flex items-center gap-3 rounded-xl px-4 py-3.5 text-sm text-slate-600 hover:bg-slate-50"
+          >
             <Users size={20} /> Voters
           </a>
-          <a href="#settings" className="flex items-center gap-3 rounded-xl px-4 py-3.5 text-sm text-slate-600 hover:bg-slate-50">
+
+          <a
+            href="#settings"
+            className="flex items-center gap-3 rounded-xl px-4 py-3.5 text-sm text-slate-600 hover:bg-slate-50"
+          >
             <Settings size={20} /> Settings
           </a>
         </nav>
@@ -571,7 +663,7 @@ export default function OrganizerDashboard() {
             </div>
           </div>
           <button type="button" onClick={handleLogout} disabled={loggingOut} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-500 hover:bg-slate-50 hover:text-red-600 disabled:opacity-50">
-            <LogOut size={18} /> Logout
+            <LogOut size={18} /> {loggingOut ? "Logging out..." : "Logout"}
           </button>
         </div>
       </aside>
@@ -662,12 +754,47 @@ export default function OrganizerDashboard() {
                       </div>
                     </div>
                   </div>
+
                   <div className="flex flex-wrap items-center gap-3">
                     <span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${election.status === "Closed" ? "bg-slate-100 text-slate-600" : "bg-blue-50 text-blue-700"}`}>
                       {election.status}
                     </span>
-                    <button onClick={() => openElectionManager(election)} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
+
+                    <span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
+                      election.sealed_results
+                        ? "bg-orange-100 text-orange-700"
+                        : "bg-green-100 text-green-700"
+                    }`}>
+                      {election.sealed_results ? "Results Sealed" : "Results Released"}
+                    </span>
+
+                    <button
+                      onClick={() => openElectionManager(election)}
+                      className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
+                    >
                       Manage Positions
+                    </button>
+
+                    <button
+                      onClick={() => toggleResults(election)}
+                      disabled={updatingResults === election.id}
+                      className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+                        election.sealed_results
+                          ? "bg-green-100 text-green-700 hover:bg-green-200"
+                          : "bg-orange-100 text-orange-700 hover:bg-orange-200"
+                      }`}
+                    >
+                      {election.sealed_results
+                        ? <Unlock size={16} />
+                        : <Lock size={16} />
+                      }
+
+                      {updatingResults === election.id
+                        ? "Updating..."
+                        : election.sealed_results
+                          ? "Release Results"
+                          : "Seal Results"
+                      }
                     </button>
                   </div>
                 </div>
@@ -744,93 +871,219 @@ export default function OrganizerDashboard() {
       {selectedElection && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-slate-900/50 p-3 sm:p-6">
           <div className="my-auto max-h-[94vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-8">
+
             <div className="mb-6 flex items-center justify-between gap-3">
               <div>
-                <button onClick={() => setSelectedElection(null)} className="mb-3 flex items-center gap-2 text-sm font-semibold text-blue-600">
+                <button
+                  onClick={() => setSelectedElection(null)}
+                  className="mb-3 flex items-center gap-2 text-sm font-semibold text-blue-600"
+                >
                   <ArrowLeft size={17} /> Back to Dashboard
                 </button>
+
                 <h2 className="text-2xl font-extrabold">Manage Positions</h2>
-                <p className="mt-1 text-sm text-slate-500">{selectedElection.name}</p>
+                <p className="mt-1 text-sm text-slate-500">
+                  {selectedElection.name}
+                </p>
               </div>
-              <button onClick={() => setSelectedElection(null)} className="rounded-lg p-2 hover:bg-slate-100"><X size={22} /></button>
+
+              <button
+                onClick={() => setSelectedElection(null)}
+                className="rounded-lg p-2 hover:bg-slate-100"
+              >
+                <X size={22} />
+              </button>
             </div>
 
-            {/* Position form */}
-            <form onSubmit={savePosition} className="mb-7 rounded-2xl border border-blue-100 bg-blue-50 p-5">
-              <h3 className="mb-4 font-bold">{editingPosition ? "Edit Position" : "Add New Position"}</h3>
+            {/* Position Form */}
+            <form
+              onSubmit={savePosition}
+              className="mb-7 rounded-2xl border border-blue-100 bg-blue-50 p-5"
+            >
+              <h3 className="mb-4 font-bold">
+                {editingPosition ? "Edit Position" : "Add New Position"}
+              </h3>
+
               <div className="grid gap-4 md:grid-cols-2">
-                <input required value={positionForm.title} onChange={(e) => setPositionForm({ ...positionForm, title: e.target.value })} placeholder="Position title (e.g. President)" className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500" />
-                <input value={positionForm.description} onChange={(e) => setPositionForm({ ...positionForm, description: e.target.value })} placeholder="Position description" className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500" />
+                <input
+                  required
+                  value={positionForm.title}
+                  onChange={(e) =>
+                    setPositionForm({
+                      ...positionForm,
+                      title: e.target.value,
+                    })
+                  }
+                  placeholder="Position title (e.g. President)"
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500"
+                />
+
+                <input
+                  value={positionForm.description}
+                  onChange={(e) =>
+                    setPositionForm({
+                      ...positionForm,
+                      description: e.target.value,
+                    })
+                  }
+                  placeholder="Position description"
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500"
+                />
               </div>
+
               <div className="mt-4 flex flex-wrap gap-3">
-                <button type="submit" disabled={savingPosition} className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">
-                  <Save size={17} /> {savingPosition ? "Saving..." : editingPosition ? "Update Position" : "Add Position"}
+                <button
+                  type="submit"
+                  disabled={savingPosition}
+                  className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  <Save size={17} />
+                  {savingPosition
+                    ? "Saving..."
+                    : editingPosition
+                    ? "Update Position"
+                    : "Add Position"}
                 </button>
+
                 {editingPosition && (
-                  <button type="button" onClick={() => { setEditingPosition(null); setPositionForm({ title: "", description: "" }); }} className="rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold">Cancel Edit</button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingPosition(null);
+                      setPositionForm({ title: "", description: "" });
+                    }}
+                    className="rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold"
+                  >
+                    Cancel Edit
+                  </button>
                 )}
               </div>
             </form>
 
+            {/* Positions and Candidates */}
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-lg font-bold">Positions and Candidates</h3>
-              <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">{positions.length} positions</span>
+              <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
+                {positions.length} positions
+              </span>
             </div>
 
             {loadingPositions ? (
-              <div className="p-10 text-center text-sm text-slate-500">Loading positions...</div>
+              <div className="p-10 text-center text-sm text-slate-500">
+                Loading positions...
+              </div>
             ) : positions.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center">
                 <Vote className="mx-auto mb-3 text-slate-300" size={38} />
                 <p className="font-semibold text-slate-600">No positions yet</p>
-                <p className="mt-1 text-sm text-slate-400">Add your first position using the form above.</p>
+                <p className="mt-1 text-sm text-slate-400">
+                  Add your first position using the form above.
+                </p>
               </div>
             ) : (
               <div className="space-y-5">
                 {positions.map((position) => {
-                  const positionCandidates = candidates.filter((candidate) => candidate.position_id === position.id);
+                  const positionCandidates = candidates.filter(
+                    (candidate) => candidate.position_id === position.id
+                  );
 
                   return (
-                    <div key={position.id} className="rounded-2xl border border-slate-200 p-5">
+                    <div
+                      key={position.id}
+                      className="rounded-2xl border border-slate-200 p-5"
+                    >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <h4 className="text-lg font-bold">{position.title}</h4>
-                          <p className="mt-1 text-sm text-slate-500">{position.description || "No description provided."}</p>
-                          <p className="mt-2 text-xs font-semibold text-blue-600">{positionCandidates.length} candidates</p>
+                          <p className="mt-1 text-sm text-slate-500">
+                            {position.description || "No description provided."}
+                          </p>
+                          <p className="mt-2 text-xs font-semibold text-blue-600">
+                            {positionCandidates.length} candidates
+                          </p>
                         </div>
+
                         <div className="flex gap-2">
-                          <button onClick={() => editPosition(position)} title="Edit position" className="rounded-lg border border-slate-200 p-2 text-blue-600 hover:bg-blue-50"><Pencil size={17} /></button>
-                          <button onClick={() => deletePosition(position)} title="Delete position" className="rounded-lg border border-slate-200 p-2 text-red-500 hover:bg-red-50"><Trash2 size={17} /></button>
+                          <button
+                            onClick={() => editPosition(position)}
+                            title="Edit position"
+                            className="rounded-lg border border-slate-200 p-2 text-blue-600 hover:bg-blue-50"
+                          >
+                            <Pencil size={17} />
+                          </button>
+
+                          <button
+                            onClick={() => deletePosition(position)}
+                            title="Delete position"
+                            className="rounded-lg border border-slate-200 p-2 text-red-500 hover:bg-red-50"
+                          >
+                            <Trash2 size={17} />
+                          </button>
                         </div>
                       </div>
 
+                      {/* Candidates Section */}
                       <div className="mt-5 border-t border-slate-100 pt-4">
                         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                          <h5 className="flex items-center gap-2 font-semibold"><Users size={17} /> Candidates</h5>
-                          <button onClick={() => openCandidateForm(position)} className="flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700">
+                          <h5 className="flex items-center gap-2 font-semibold">
+                            <Users size={17} /> Candidates
+                          </h5>
+
+                          <button
+                            onClick={() => openCandidateForm(position)}
+                            className="flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                          >
                             <UserPlus size={15} /> Add Candidate
                           </button>
                         </div>
 
                         {positionCandidates.length === 0 ? (
-                          <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">No candidates added to this position yet.</p>
+                          <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
+                            No candidates added to this position yet.
+                          </p>
                         ) : (
                           <div className="space-y-3">
                             {positionCandidates.map((candidate) => (
-                              <div key={candidate.id} className="rounded-xl bg-slate-50 p-4">
+                              <div
+                                key={candidate.id}
+                                className="rounded-xl bg-slate-50 p-4"
+                              >
                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                   <div className="min-w-0">
                                     <h6 className="font-bold">{candidate.name}</h6>
-                                    <p className="mt-1 text-xs text-slate-500">{candidate.email || "No email provided"}</p>
+                                    <p className="mt-1 text-xs text-slate-500">
+                                      {candidate.email || "No email provided"}
+                                    </p>
                                   </div>
+
                                   <div className="flex gap-2">
-                                    <button onClick={() => openCandidateForm(position, candidate)} title="Edit candidate" className="rounded-lg border border-slate-200 bg-white p-2 text-blue-600 hover:bg-blue-50"><Pencil size={16} /></button>
-                                    <button onClick={() => deleteCandidate(candidate)} title="Delete candidate" className="rounded-lg border border-slate-200 bg-white p-2 text-red-500 hover:bg-red-50"><Trash2 size={16} /></button>
+                                    <button
+                                      onClick={() =>
+                                        openCandidateForm(position, candidate)
+                                      }
+                                      title="Edit candidate"
+                                      className="rounded-lg border border-slate-200 bg-white p-2 text-blue-600 hover:bg-blue-50"
+                                    >
+                                      <Pencil size={16} />
+                                    </button>
+
+                                    <button
+                                      onClick={() => deleteCandidate(candidate)}
+                                      title="Delete candidate"
+                                      className="rounded-lg border border-slate-200 bg-white p-2 text-red-500 hover:bg-red-50"
+                                    >
+                                      <Trash2 size={16} />
+                                    </button>
                                   </div>
                                 </div>
+
                                 <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
-                                  <p className="mb-1 flex items-center gap-2 text-xs font-bold text-slate-600"><FileText size={14} /> Manifesto</p>
-                                  <p className="whitespace-pre-wrap text-sm leading-6 text-slate-600">{candidate.manifesto || "No manifesto provided yet."}</p>
+                                  <p className="mb-1 flex items-center gap-2 text-xs font-bold text-slate-600">
+                                    <FileText size={14} /> Manifesto
+                                  </p>
+                                  <p className="whitespace-pre-wrap text-sm leading-6 text-slate-600">
+                                    {candidate.manifesto || "No manifesto provided yet."}
+                                  </p>
                                 </div>
                               </div>
                             ))}
@@ -842,6 +1095,11 @@ export default function OrganizerDashboard() {
                 })}
               </div>
             )}
+
+            {/* Eligible Voter Management */}
+            <div className="mt-8 border-t border-slate-200 pt-6">
+              <EligibleVoters electionId={selectedElection.id} />
+            </div>
           </div>
         </div>
       )}
@@ -852,29 +1110,76 @@ export default function OrganizerDashboard() {
           <div className="my-auto w-full max-w-lg rounded-2xl bg-white p-7 shadow-2xl">
             <div className="mb-6 flex items-center justify-between">
               <div>
-                <h3 className="text-xl font-extrabold">{editingCandidate ? "Edit Candidate" : "Add Candidate"}</h3>
-                <p className="mt-1 text-sm text-slate-500">Position: {selectedPosition.title}</p>
+                <h3 className="text-xl font-extrabold">
+                  {editingCandidate ? "Edit Candidate" : "Add Candidate"}
+                </h3>
+                <p className="mt-1 text-sm text-slate-500">
+                  Position: {selectedPosition.title}
+                </p>
               </div>
-              <button onClick={() => setShowCandidateForm(false)} className="rounded-lg p-2 hover:bg-slate-100"><X size={21} /></button>
+              <button
+                onClick={() => setShowCandidateForm(false)}
+                className="rounded-lg p-2 hover:bg-slate-100"
+              >
+                <X size={21} />
+              </button>
             </div>
 
             <form onSubmit={saveCandidate} className="space-y-4">
               <div>
                 <label className="mb-2 block text-sm font-semibold">Candidate Name</label>
-                <input required value={candidateForm.name} onChange={(e) => setCandidateForm({ ...candidateForm, name: e.target.value })} placeholder="Enter candidate full name" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-blue-500" />
+                <input
+                  required
+                  value={candidateForm.name}
+                  onChange={(e) => setCandidateForm({ ...candidateForm, name: e.target.value })}
+                  placeholder="Enter candidate full name"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-blue-500"
+                />
               </div>
+
               <div>
                 <label className="mb-2 block text-sm font-semibold">Email Address</label>
-                <input type="email" value={candidateForm.email} onChange={(e) => setCandidateForm({ ...candidateForm, email: e.target.value })} placeholder="candidate@example.com" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-blue-500" />
+                <input
+                  type="email"
+                  value={candidateForm.email}
+                  onChange={(e) => setCandidateForm({ ...candidateForm, email: e.target.value })}
+                  placeholder="candidate@example.com"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-blue-500"
+                />
               </div>
+
               <div>
                 <label className="mb-2 block text-sm font-semibold">Candidate Manifesto</label>
-                <textarea rows={5} value={candidateForm.manifesto} onChange={(e) => setCandidateForm({ ...candidateForm, manifesto: e.target.value })} placeholder="Write the candidate's plans, goals and promises..." className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-blue-500" />
+                <textarea
+                  rows={5}
+                  value={candidateForm.manifesto}
+                  onChange={(e) => setCandidateForm({ ...candidateForm, manifesto: e.target.value })}
+                  placeholder="Write the candidate's plans, goals and promises..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-blue-500"
+                />
               </div>
+
               <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => setShowCandidateForm(false)} disabled={savingCandidate} className="flex-1 rounded-xl border border-slate-200 py-3 text-sm font-semibold">Cancel</button>
-                <button type="submit" disabled={savingCandidate} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white disabled:opacity-50">
-                  <Save size={17} /> {savingCandidate ? "Saving..." : editingCandidate ? "Update Candidate" : "Save Candidate"}
+                <button
+                  type="button"
+                  onClick={() => setShowCandidateForm(false)}
+                  disabled={savingCandidate}
+                  className="flex-1 rounded-xl border border-slate-200 py-3 text-sm font-semibold"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={savingCandidate}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  <Save size={17} />
+                  {savingCandidate
+                    ? "Saving..."
+                    : editingCandidate
+                    ? "Update Candidate"
+                    : "Save Candidate"}
                 </button>
               </div>
             </form>
