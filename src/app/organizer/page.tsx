@@ -54,6 +54,9 @@ export default function OrganizerDashboard() {
   const [currentDate, setCurrentDate] = useState<Date | null>(null);
 
   const [elections, setElections] = useState<Election[]>([]);
+
+  const [totalVoters, setTotalVoters] = useState(0);
+  
   const [updatingResults, setUpdatingResults] = useState<string | null>(null);
 
   // Position and candidate management
@@ -93,34 +96,76 @@ export default function OrganizerDashboard() {
   }, []);
 
   // Load elections from Supabase
-  async function loadElections() {
-    setLoadingElections(true);
+ async function loadElections() {
+  setLoadingElections(true);
 
-    const { data, error } = await supabase
-      .from("elections")
-      .select("*")
-      .order("created_at", { ascending: false });
+  const { data, error } = await supabase
+    .from("elections")
+    .select("*")
+    .order("created_at", { ascending: false });
 
-    if (error) {
-      console.error("Error loading elections:", error.message);
-      alert("Could not load elections: " + error.message);
-      setLoadingElections(false);
-      return;
+  if (error) {
+    console.error("Error loading elections:", error.message);
+    alert("Could not load elections: " + error.message);
+    setLoadingElections(false);
+    return;
+  }
+
+  const electionRows = (data ?? []) as Array<{
+    id: string;
+    title: string;
+    description: string | null;
+    start_at: string;
+    end_at: string;
+    status: string;
+    sealed_results: boolean | null;
+  }>;
+
+  const electionIds = electionRows.map((row) => row.id);
+
+  let voterCounts: Record<string, number> = {};
+
+  if (electionIds.length > 0) {
+    const { data: voterRows, error: voterError } = await supabase
+      .from("eligible_voters")
+      .select("election_id")
+      .in("election_id", electionIds)
+      .eq("is_approved", true);
+
+    if (voterError) {
+      console.error("Could not load eligible voters:", voterError.message);
+      setTotalVoters(0);
+    } else {
+      const approvedVoters = (voterRows ?? []) as Array<{
+        election_id: string;
+      }>;
+
+      approvedVoters.forEach((voter) => {
+        voterCounts[voter.election_id] =
+          (voterCounts[voter.election_id] ?? 0) + 1;
+      });
+
+      setTotalVoters(approvedVoters.length);
     }
+  } else {
+    setTotalVoters(0);
+  }
 
-    setElections((data ?? []).map((row) => ({
+  setElections(
+    electionRows.map((row) => ({
       id: row.id,
       name: row.title,
       description: row.description ?? "",
       start: row.start_at,
       end: row.end_at,
       status: row.status === "closed" ? "Closed" : "Upcoming",
-      voters: 0,
+      voters: voterCounts[row.id] ?? 0,
       sealed_results: row.sealed_results ?? false,
-    })));
+    }))
+  );
 
-    setLoadingElections(false);
-  }
+  setLoadingElections(false);
+}
 
   // Authentication
   useEffect(() => {
@@ -540,10 +585,6 @@ export default function OrganizerDashboard() {
     election.name.toLowerCase().includes(search.toLowerCase())
   );
 
-  const totalVoters = elections.reduce(
-    (sum, election) => sum + election.voters, 0
-  );
-
   const activeElections = currentDate
     ? elections.filter((election) =>
         new Date(election.start) <= currentDate &&
@@ -628,16 +669,16 @@ export default function OrganizerDashboard() {
             <TrendingUp size={20} /> Election Results
           </a>
 
-          <a
-            href="#statistics"
-            onClick={() => setSidebarOpen(false)}
-            className="flex items-center gap-3 rounded-xl px-4 py-3.5 text-sm text-slate-600 hover:bg-slate-50"
-          >
-            <Users size={20} /> Voters
-          </a>
+         <a
+  href="/voter"
+  onClick={() => setSidebarOpen(false)}
+  className="flex items-center gap-3 rounded-xl px-4 py-3.5 text-sm text-slate-600 hover:bg-slate-50"
+>
+  <Users size={20} /> Voters
+</a>
 
           <a
-            href="#settings"
+            href="/settings"
             className="flex items-center gap-3 rounded-xl px-4 py-3.5 text-sm text-slate-600 hover:bg-slate-50"
           >
             <Settings size={20} /> Settings
@@ -685,10 +726,14 @@ export default function OrganizerDashboard() {
               <Bell size={19} />
               <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-red-500" />
             </button>
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-700">
-              {userEmail.charAt(0).toUpperCase()}
-            </div>
-          </div>
+<button
+  onClick={handleLogout}
+  disabled={loggingOut}
+  title="Logout"
+  className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-700 hover:bg-red-100 hover:text-red-600"
+>
+  {userEmail.charAt(0).toUpperCase()}
+</button>          </div>
         </header>
 
         <div className="p-5 md:p-9">

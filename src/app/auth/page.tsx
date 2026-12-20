@@ -12,12 +12,17 @@ import {
   User,
   ArrowRight,
   Loader2,
+  Users,
+  Vote,
 } from "lucide-react";
+
+type AccountRole = "organizer" | "voter";
 
 export default function AuthPage() {
   const router = useRouter();
 
   const [isLogin, setIsLogin] = useState(true);
+  const [accountRole, setAccountRole] = useState<AccountRole>("voter");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -34,38 +39,68 @@ export default function AuthPage() {
 
     try {
       if (isLogin) {
-        const { error } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
+        const { data, error: loginError } =
+          await supabase.auth.signInWithPassword({
+            email: email.trim().toLowerCase(),
+            password,
+          });
 
-        if (error) throw error;
+        if (loginError) throw loginError;
+        if (!data.user) throw new Error("Could not identify your account.");
+
+        // Read the protected role from the profiles table.
+        const { data: profile, error: profileError } = await supabase
+          .from("profiles")
+          .select("role")
+          .eq("user_id", data.user.id)
+          .single();
+
+        if (profileError || !profile) {
+          await supabase.auth.signOut();
+          throw new Error(
+            "Your account role was not found. Please contact the administrator."
+          );
+        }
 
         setMessage("Login successful! Redirecting...");
 
-        router.push("/organizer");
+        if (profile.role === "organizer") {
+          router.replace("/organizer");
+        } else if (profile.role === "voter") {
+          router.replace("/voter");
+        } else {
+          await supabase.auth.signOut();
+          throw new Error("Invalid account role.");
+        }
+
         router.refresh();
       } else {
-        const { data, error } = await supabase.auth.signUp({
-          email,
+        const { data, error: signupError } = await supabase.auth.signUp({
+          email: email.trim().toLowerCase(),
           password,
           options: {
             data: {
-              full_name: name,
-              role: "organizer",
+              full_name: name.trim(),
+              role: accountRole,
             },
           },
         });
 
-        if (error) throw error;
+        if (signupError) throw signupError;
 
-        if (data.session) {
+        if (data.session && data.user) {
           setMessage("Account created successfully! Redirecting...");
-          router.push("/organizer");
+
+          if (accountRole === "organizer") {
+            router.replace("/organizer");
+          } else {
+            router.replace("/voter");
+          }
+
           router.refresh();
         } else {
           setMessage(
-            "Account created! Please check your email to confirm your account before logging in."
+            "Account created! Please check your email and confirm your account before logging in."
           );
           setIsLogin(true);
         }
@@ -84,7 +119,6 @@ export default function AuthPage() {
   return (
     <main className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-indigo-50 flex items-center justify-center px-4 py-12">
       <div className="w-full max-w-md">
-
         <Link
           href="/"
           className="flex items-center justify-center gap-2 mb-8"
@@ -99,20 +133,19 @@ export default function AuthPage() {
         </Link>
 
         <div className="bg-white border border-slate-200 shadow-xl shadow-blue-100/50 rounded-3xl p-8">
-
           <div className="text-center mb-7">
             <div className="inline-flex items-center justify-center bg-blue-50 text-blue-600 p-3 rounded-2xl mb-4">
               <ShieldCheck size={30} />
             </div>
 
             <h1 className="text-2xl font-bold text-slate-900">
-              {isLogin ? "Welcome back" : "Create organizer account"}
+              {isLogin ? "Welcome back" : "Create your account"}
             </h1>
 
             <p className="text-sm text-slate-500 mt-2">
               {isLogin
-                ? "Sign in to manage your elections."
-                : "Register to start managing elections."}
+                ? "Sign in to access your VoteSure dashboard."
+                : "Choose your account type and get started."}
             </p>
           </div>
 
@@ -151,29 +184,74 @@ export default function AuthPage() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
-
             {!isLogin && (
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
-                  Full Name
-                </label>
+              <>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-2">
+                    Choose Account Type
+                  </label>
 
-                <div className="relative">
-                  <User
-                    size={18}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                  />
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setAccountRole("organizer")}
+                      className={`rounded-xl border-2 p-4 text-left transition ${
+                        accountRole === "organizer"
+                          ? "border-blue-600 bg-blue-50 text-blue-700"
+                          : "border-slate-200 text-slate-600 hover:border-blue-300"
+                      }`}
+                    >
+                      <Users size={23} className="mb-2" />
+                      <span className="block font-bold text-sm">
+                        Organizer
+                      </span>
+                      <span className="block text-xs mt-1">
+                        Manage elections
+                      </span>
+                    </button>
 
-                  <input
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Enter your full name"
-                    className="w-full pl-10 pr-4 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-slate-800"
-                  />
+                    <button
+                      type="button"
+                      onClick={() => setAccountRole("voter")}
+                      className={`rounded-xl border-2 p-4 text-left transition ${
+                        accountRole === "voter"
+                          ? "border-blue-600 bg-blue-50 text-blue-700"
+                          : "border-slate-200 text-slate-600 hover:border-blue-300"
+                      }`}
+                    >
+                      <Vote size={23} className="mb-2" />
+                      <span className="block font-bold text-sm">
+                        Voter
+                      </span>
+                      <span className="block text-xs mt-1">
+                        Participate in elections
+                      </span>
+                    </button>
+                  </div>
                 </div>
-              </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-2">
+                    Full Name
+                  </label>
+
+                  <div className="relative">
+                    <User
+                      size={18}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                    />
+
+                    <input
+                      type="text"
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Enter your full name"
+                      className="w-full pl-10 pr-4 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-slate-800"
+                    />
+                  </div>
+                </div>
+              </>
             )}
 
             <div>
@@ -245,7 +323,9 @@ export default function AuthPage() {
                 </>
               ) : (
                 <>
-                  {isLogin ? "Sign In" : "Create Account"}
+                  {isLogin
+                    ? "Sign In"
+                    : `Create ${accountRole === "organizer" ? "Organizer" : "Voter"} Account`}
                   <ArrowRight size={18} />
                 </>
               )}
